@@ -19,19 +19,19 @@ isr_exception_%1:
     push fs
     push gs
     pushad                      ; 2. Save registers
-    
+
     mov ax, 0x10
     mov ds, ax
     mov es, ax
     mov fs, ax
     mov gs, ax
-    
+
     push esp                    ; 3. ARG 2: Pointer to Registers struct
     push dword %1               ; 4. ARG 1: Vector number
-    
+
     cld
     call exception_common_handler
-    
+
     add esp, 8                  ; 5. Clean up the 2 arguments (8 bytes)
     popad                       ; 6. Restore registers
     pop gs
@@ -51,19 +51,19 @@ isr_exception_%1:
     push fs
     push gs
     pushad                      ; 1. Save registers
-    
+
     mov ax, 0x10
     mov ds, ax
     mov es, ax
     mov fs, ax
     mov gs, ax
-    
+
     push esp                    ; 2. ARG 2: Pointer to Registers struct
     push dword %1               ; 3. ARG 1: Vector number
-    
+
     cld
     call exception_common_handler
-    
+
     add esp, 8                  ; 4. Clean up the 2 arguments (8 bytes)
     popad                       ; 5. Restore registers
     pop gs

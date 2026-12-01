@@ -23,7 +23,7 @@ _start:
     push ebx        ; multiboot info pointer
     push eax        ; multiboot magic
     call kmain      ; Jump to Rust kernel main
-    
+
     cli
 .halt_loop:
     hlt             ; Halt the CPU

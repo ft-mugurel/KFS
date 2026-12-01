@@ -49,6 +49,9 @@ USER_SHELL_BIN  = $(BUILD_DIR)/sh.bin
 USER_SHELL_ELF  = $(BUILD_DIR)/user_target/i686-kernel/release/sh
 FHS_STAGE       = $(BUILD_DIR)/fhs-root
 FHS_STAMP       = $(BUILD_DIR)/fhs-root.stamp
+FHS_DIRS        =	bin boot dev etc home lib media mnt opt proc root run sbin srv sys tmp usr var \
+									usr/bin usr/sbin usr/lib usr/share \
+									var/cache var/lib var/log var/spool var/tmp
 
 # **************************************************************************** #
 # 📁 DIRECTORIES
@@ -115,12 +118,10 @@ $(BUILD_DIR)/%.o: $(ASM_DIR)/%.asm
 	@$(NASM) -f elf32 $< -o $@
 	@echo -e "$(CYAN)[+] NASM compiled: $<$(RESET)"
 
-$(FHS_STAMP): $(USER_SHELL_BIN) Makefile
+$(FHS_STAMP): $(USER_SHELL_BIN) $(MAKEFILE_LIST)
 	@echo -e "$(YELLOW)[~] Preparing persistent FHS root image tree...$(RESET)"
-	@rm -f $(FHS_STAGE)/.populated
-	@mkdir -p $(FHS_STAGE)/bin $(FHS_STAGE)/boot $(FHS_STAGE)/etc $(FHS_STAGE)/home $(FHS_STAGE)/lib $(FHS_STAGE)/media $(FHS_STAGE)/mnt $(FHS_STAGE)/opt $(FHS_STAGE)/root $(FHS_STAGE)/run $(FHS_STAGE)/sbin $(FHS_STAGE)/srv $(FHS_STAGE)/dev $(FHS_STAGE)/proc $(FHS_STAGE)/sys $(FHS_STAGE)/tmp
-	@mkdir -p $(FHS_STAGE)/usr/bin $(FHS_STAGE)/usr/sbin $(FHS_STAGE)/usr/lib $(FHS_STAGE)/usr/share
-	@mkdir -p $(FHS_STAGE)/var/cache $(FHS_STAGE)/var/lib $(FHS_STAGE)/var/log $(FHS_STAGE)/var/spool $(FHS_STAGE)/var/tmp
+	@rm -rf $(FHS_STAGE)
+	@mkdir -p -m 755 $(addprefix $(FHS_STAGE)/,$(FHS_DIRS))
 	@cp $(USER_SHELL_BIN) $(FHS_STAGE)/usr/bin/mysh
 	@chmod 0755 $(FHS_STAGE)/usr/bin/mysh
 	@chmod 0700 $(FHS_STAGE)/root
@@ -133,16 +134,19 @@ $(FHS_STAMP): $(USER_SHELL_BIN) Makefile
 	@touch $(FHS_STAMP)
 	@echo -e "$(GREEN)[✓] Persistent FHS root image tree prepared$(RESET)"
 
-$(ATA_DRIVE_IMGS): Makefile $(FHS_STAMP)
+$(ATA_DRIVE_IMGS): $(FHS_STAMP) $(MAKEFILE_LIST)
 	@mkdir -p $(BUILD_DIR)
 	@echo -e "$(YELLOW)[~] Creating partitioned ATA drive image: $@...$(RESET)"
 	@dd if=/dev/zero of=$@ bs=1M count=$(ATA_DRIVE_SIZE_MB) status=none
-	@printf 'label: dos\nunit: sectors\n\nstart=$(ATA_PARTITION_START), size=$(ATA_PARTITION_SECTORS), type=83\n' | sfdisk --quiet $@
+	@printf '%s\n' 'label: dos' 'unit: sectors' '' \
+		'start=$(ATA_PARTITION_START), size=$(ATA_PARTITION_SECTORS), type=83' \
+		| sfdisk --quiet $@
 	@echo -e "$(YELLOW)[~] Formatting ATA partition with ext2 filesystem...$(RESET)"
 	@mkfs.ext2 -q -d $(FHS_STAGE) -E offset=$$(($(ATA_PARTITION_START) * 512)) $@
 # mkfs -d copies the host user's uid/gid; the image tree must be root:root.
 	@cd $(FHS_STAGE) && find . -mindepth 1 -printf 'sif "/%P" uid 0\nsif "/%P" gid 0\n' \
-		| debugfs -w -f - "$(CURDIR)/$@?offset=$$(($(ATA_PARTITION_START) * 512))" >/dev/null 2>&1
+		| debugfs -w -f - "$(CURDIR)/$@?offset=$$(($(ATA_PARTITION_START) * 512))" \
+		>/dev/null 2>&1
 	@echo -e "$(GREEN)[✓] ATA drive image created: $@$(RESET)"
 
 $(TRAMPOLINE_BIN): $(TRAMPOLINE_SRC)
@@ -153,7 +157,11 @@ $(TRAMPOLINE_BIN): $(TRAMPOLINE_SRC)
 $(USER_SHELL_BIN): $(USER_SHELL_SRCS)
 	@mkdir -p $(BUILD_DIR)
 	@echo -e "$(YELLOW)[~] Building user-space shell in Rust...$(RESET)"
-	@RUSTFLAGS="-C link-arg=-T$(abspath $(USER_SHELL_DIR)/linker.ld)" $(CARGO) build --release --manifest-path $(USER_SHELL_DIR)/Cargo.toml -Zjson-target-spec --target $(abspath i686-kernel.json) --target-dir $(BUILD_DIR)/user_target
+	@RUSTFLAGS="-C link-arg=-T$(abspath $(USER_SHELL_DIR)/linker.ld)" \
+		$(CARGO) build --release --manifest-path \
+		$(USER_SHELL_DIR)/Cargo.toml -Zjson-target-spec \
+		--target $(abspath i686-kernel.json) \
+		--target-dir $(BUILD_DIR)/user_target
 	@objcopy -O binary $(USER_SHELL_ELF) $@
 	@echo -e "$(GREEN)[✓] User shell binary built: $@$(RESET)"
 
@@ -193,7 +201,10 @@ iso: build $(ISO_DIR)/boot/grub/grub.cfg
 
 iso-full: build $(ISO_DIR)/boot/grub/grub.cfg
 	@cp $(KERNEL_BIN) $(ISO_DIR)/boot/
-	@$(GRUB_MKRESCUE) -o $(ISO_FULL_OUT) $(ISO_DIR) --directory=$(GRUB_MODULE_DIR) --modules="multiboot" 2>/dev/null
+	@$(GRUB_MKRESCUE) -o $(ISO_FULL_OUT) $(ISO_DIR) \
+		--directory=$(GRUB_MODULE_DIR) \
+		--modules="multiboot" \
+		2>/dev/null
 	@echo -e "$(BOLD)$(GREEN)[✓] FULL ISO BUILD DONE: $(ISO_FULL_OUT)$(RESET)"
 
 run-iso: iso $(ATA_DRIVE_IMGS)
@@ -228,7 +239,11 @@ clippy:
 	@echo -e "$(BOLD)$(CYAN)[~] Running Clippy on kernel...$(RESET)"
 	@$(CARGO) clippy --release -Zjson-target-spec -- $(CLIPPY_FLAGS)
 	@echo -e "$(BOLD)$(CYAN)[~] Running Clippy on user space...$(RESET)"
-	@$(CARGO) clippy --release --manifest-path $(USER_SHELL_DIR)/Cargo.toml -Zjson-target-spec --target $(abspath i686-kernel.json) --target-dir $(BUILD_DIR)/user_target -- $(CLIPPY_FLAGS)
+	@$(CARGO) clippy --release -Zjson-target-spec \
+		--manifest-path $(USER_SHELL_DIR)/Cargo.toml \
+		--target $(abspath i686-kernel.json) \
+		--target-dir $(BUILD_DIR)/user_target \
+		-- $(CLIPPY_FLAGS)
 	@echo -e "$(BOLD)$(GREEN)[✓] CLIPPY DONE$(RESET)"
 
 test-chaos: iso
